@@ -1,0 +1,69 @@
+# Turns an upload branch into a GitHub Release, then deletes the branch.
+# The APK is built and signed on the owner's PC (board_dev, tools/release/publish-release.sh), which pushes
+# a branch upload/<tag> with one commit holding release/: kavwv-home.apk, kavwv-home.apk.sha256, tag.txt, notes.md, mode.txt.
+# The release is created on main, so the APK never enters main's history, and the upload branch is deleted afterwards.
+# mode.txt "test": the release is created as a draft (invisible to the public and to the app), checked, and deleted again.
+name: Publish a release
+
+on:
+  push:
+    branches: ['upload/**']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Get the upload
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Check the upload
+        run: |
+          set -eu
+          cd release
+          for f in kavwv-home.apk kavwv-home.apk.sha256 tag.txt notes.md mode.txt; do test -f "$f" || { echo "missing release/$f"; exit 1; }; done
+          TAG=$(tr -d '\r\n' < tag.txt)
+          MODE=$(tr -d '\r\n' < mode.txt)
+          echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(\+[0-9]+)?$' || { echo "bad tag $TAG"; exit 1; }
+          case "$MODE" in publish|test) ;; *) echo "bad mode $MODE"; exit 1;; esac
+          sha256sum -c kavwv-home.apk.sha256
+          SHA=$(cut -c1-64 kavwv-home.apk.sha256)
+          grep -qi "$SHA" notes.md || { echo "the notes do not carry the checksum"; exit 1; }
+          if [ "$MODE" = publish ] && gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then echo "release $TAG exists already"; exit 1; fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "MODE=$MODE" >> "$GITHUB_ENV"
+
+      - name: Publish
+        if: env.MODE == 'publish'
+        run: |
+          set -eu
+          gh release create "$TAG" release/kavwv-home.apk release/kavwv-home.apk.sha256 --repo "$REPO" --target main \
+            --title "KAVWV Home ${TAG#v}" --notes-file release/notes.md --latest
+          gh release view "$TAG" --repo "$REPO" --json tagName,isDraft,isPrerelease,assets --jq '{tag: .tagName, draft: .isDraft, pre: .isPrerelease, assets: [.assets[].name]}'
+
+      - name: Test run (draft release, deleted again)
+        if: env.MODE == 'test'
+        run: |
+          set -eu
+          gh release create "$TAG" release/kavwv-home.apk release/kavwv-home.apk.sha256 --repo "$REPO" --target main \
+            --title "Test ${TAG#v}" --notes-file release/notes.md --draft
+          ID=$(gh api "repos/$REPO/releases?per_page=30" --jq ".[] | select(.draft and .tag_name == \"$TAG\") | .id" | head -1)
+          test -n "$ID" || { echo "draft not found"; exit 1; }
+          gh api "repos/$REPO/releases/$ID" --jq '{draft: .draft, assets: [.assets[].name]}'
+          gh api -X DELETE "repos/$REPO/releases/$ID"
+          echo "draft $ID deleted"
+
+      - name: Remove the upload branch
+        if: always()
+        run: gh api -X DELETE "repos/$REPO/git/refs/heads/$GITHUB_REF_NAME" || true
