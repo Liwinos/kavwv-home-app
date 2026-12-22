@@ -3,6 +3,7 @@
 # a branch upload/<tag> with one commit holding release/: kavwv-home.apk, kavwv-home.apk.sha256, tag.txt, notes.md, mode.txt.
 # The release is created on main, so the APK never enters main's history, and the upload branch is deleted afterwards.
 # mode.txt "test": the release is created as a draft (invisible to the public and to the app), checked, and deleted again.
+# Only the newest release is kept: publishing deletes every older release and its tag, and refuses a build number that is not higher.
 name: Publish a release
 
 on:
@@ -41,6 +42,15 @@ jobs:
           SHA=$(cut -c1-64 kavwv-home.apk.sha256)
           grep -qi "$SHA" notes.md || { echo "the notes do not carry the checksum"; exit 1; }
           if [ "$MODE" = publish ] && gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then echo "release $TAG exists already"; exit 1; fi
+          # Only ever forward: the new build number must be higher than the one published now (a rollback is a new, higher build).
+          if [ "$MODE" = publish ]; then
+            CUR=$(gh release view --repo "$REPO" --json tagName --jq .tagName 2>/dev/null || true)
+            if [ -n "$CUR" ]; then
+              NEWB=${TAG##*+}; CURB=${CUR##*+}
+              case "$CURB" in ''|*[!0-9]*) CURB=0;; esac
+              [ "$NEWB" -gt "$CURB" ] || { echo "build $NEWB is not higher than the published $CUR"; exit 1; }
+            fi
+          fi
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           echo "MODE=$MODE" >> "$GITHUB_ENV"
 
@@ -51,6 +61,13 @@ jobs:
           gh release create "$TAG" release/kavwv-home.apk release/kavwv-home.apk.sha256 --repo "$REPO" --target main \
             --title "KAVWV Home ${TAG#v}" --notes-file release/notes.md --latest
           gh release view "$TAG" --repo "$REPO" --json tagName,isDraft,isPrerelease,assets --jq '{tag: .tagName, draft: .isDraft, pre: .isPrerelease, assets: [.assets[].name]}'
+          # Only the newest version stays downloadable (owner, 2026-12-23): every other release and its tag is deleted.
+          gh release list --repo "$REPO" --limit 100 --json tagName,isDraft --jq '.[] | select(.isDraft | not) | .tagName' | while read -r OLD; do
+            [ "$OLD" = "$TAG" ] && continue
+            gh release delete "$OLD" --repo "$REPO" --yes --cleanup-tag
+            echo "deleted the older release $OLD"
+          done
+          gh release view "$TAG" --repo "$REPO" --json tagName --jq .tagName
 
       - name: Test run (draft release, deleted again)
         if: env.MODE == 'test'

@@ -8,7 +8,7 @@ The newest version is always here:
 
 https://github.com/Liwinos/kavwv-home-app/releases/latest/download/kavwv-home.apk
 
-All versions and their notes: [Releases](https://github.com/Liwinos/kavwv-home-app/releases).
+Only the newest version is offered. Its notes: [Releases](https://github.com/Liwinos/kavwv-home-app/releases).
 
 Android asks once whether your browser or file manager may install apps; allow it for this install. After that the app checks for new versions by itself and offers them.
 
