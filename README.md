@@ -21,4 +21,4 @@ Each release lists the SHA-256 checksum of its APK, also in the file `kavwv-home
 
 ## Help
 
-Product and setup guide: https://kavwv.in. Questions: info.kavwv@gmail.com. Never send your activation code or a password: we never need them.
+Product and setup guide: https://kavwv.in. Questions: support@kavwv.in. Never send your activation code or a password: we never need them.
